@@ -56,7 +56,8 @@ const DEFAULTS = {
   // a rep's own pitch for a product (private to the rep, kept at the office so a new phone gets it back)
   script: { product_id: null, product_name: '', title: '', body: '', synced: false, sync_error: null },
   // prospecting (v1.19): a company that does not work with us yet; the people at it travel inside the record
-  prospect: { name: '', territory: '', address: '', source: null, notes: '', people: [], created_by_code: null, created_by_name: null, synced: false, sync_error: null },
+  // v1.21: category (A+ .. D, null = not rated; any rep may change it), industry ("what they are") and pitch (what to offer)
+  prospect: { name: '', territory: '', address: '', source: null, notes: '', category: null, industry: '', pitch: '', people: [], created_by_code: null, created_by_name: null, synced: false, sync_error: null },
   // one call to a prospect: what happened, what was said, when to call again. The newest one is the prospect's status. Anyone may add one.
   prospectnote: { prospect_id: null, outcome: 'no_answer', remark: '', next_followup_at: null, created_by_code: null, created_by_name: null, synced: false, sync_error: null },
   // a rep's bug report to the office (sent once, never changed)
@@ -76,7 +77,7 @@ const TWO_YEARS = 2 * 365 * 86_400_000; // the office refuses a follow-up furthe
 const MUTATORS = [
   'saveProfile', 'saveExpense', 'deleteExpense', 'saveClient', 'deleteClient', 'saveContact', 'deleteContact', 'saveMeeting', 'deleteMeeting', 'saveRoute', 'deleteRoute',
   'saveEnquiry', 'saveLeadFollowup', 'deleteEnquiry', 'saveReport', 'saveCalls', 'savePrefs', 'addPosition', 'setPositionsFromServer', 'clearPendingPositions',
-  'saveNote', 'saveTodo', 'setTodoDone', 'deleteTodo', 'saveMemo', 'deleteMemo', 'saveTaskUpdate', 'saveTaskFileFromServer', 'saveProspect', 'deleteProspect', 'saveProspectNote', 'saveBug', 'setGuideFromServer', 'saveScript', 'deleteScript', 'tickGuideQuestion', 'resetGuideTicks', 'setGuideLearned', 'setGuideClientType',
+  'saveNote', 'saveTodo', 'setTodoDone', 'deleteTodo', 'saveMemo', 'deleteMemo', 'saveTaskUpdate', 'saveTaskFileFromServer', 'saveProspect', 'setProspectCategory', 'deleteProspect', 'saveProspectNote', 'saveBug', 'setGuideFromServer', 'saveScript', 'deleteScript', 'tickGuideQuestion', 'resetGuideTicks', 'setGuideLearned', 'setGuideClientType',
   'saveSyncState', 'clearTombstone', 'markSynced', 'markRefused', 'markBillSynced', 'markSelfieSynced', 'saveSelfieFromServer',
   'putFromServer', 'removeFromServer', 'pruneAbsent', 'saveBillFromServer', 'wipeEverything',
 ];
@@ -997,7 +998,8 @@ export class Store {
     return client ? 'a client: ' + client : null;
   }
 
-  // input: { id?, name, territory, address, source, notes, people: [{ name, position, phone, email, linkedin }] }
+  // input: { id?, name, territory, address, source, notes, category?, industry?, pitch?, people: [{ name, position, phone, email, linkedin }] }
+  // category / industry / pitch left out = keep what is stored.
   async saveProspect(input) {
     const known = prospectRules.territories([...this.#prospects.values()]).map((t) => t.name);
     const territory = prospectRules.canonicalTerritory(input.territory, known);
@@ -1009,11 +1011,15 @@ export class Store {
       rules.optional(input.address, { max: prospectRules.MAX_ADDRESS, label: 'Address' }),
       input.source && !prospectRules.isSource(input.source) ? 'Pick where you found this company.' : null,
       rules.optional(input.notes, { max: rules.MAX_NOTE, label: 'Notes' }),
+      input.category && !prospectRules.isCategory(input.category) ? 'Pick a category: A+, A, B, C or D.' : null,
+      rules.optional(input.industry, { max: prospectRules.MAX_INDUSTRY, label: 'What they are' }),
+      rules.optional(input.pitch, { max: prospectRules.MAX_PITCH, label: 'What to offer' }),
       prospectRules.peopleProblem(people),
     );
 
     const id = input.id ?? crypto.randomUUID();
     const old = this.#prospects.get(id);
+    const keep = (key, fallback) => (input[key] !== undefined ? input[key] : (old?.[key] ?? fallback));
     if (old && !this.canEdit(old)) throw new ValidationError('Only the rep who added this prospect can change its details. You can add your own calls to it.');
 
     // one company once per territory, so two reps never work the same company
@@ -1034,6 +1040,9 @@ export class Store {
       address: String(input.address ?? '').trim(),
       source: input.source || null,
       notes: String(input.notes ?? '').trim(),
+      category: keep('category', null) || null,
+      industry: String(keep('industry', '') ?? '').replace(/\s+/g, ' ').trim(),
+      pitch: String(keep('pitch', '') ?? '').trim(),
       people: clean,
       created_by_code: old ? old.created_by_code : (this.#profile?.employee_code ?? null),
       created_by_name: old ? old.created_by_name : (this.#profile?.name ?? null),
@@ -1043,6 +1052,22 @@ export class Store {
       updated_at: nowIso(),
     };
 
+    await this.#write(PREFIX.prospect + id, record);
+    this.#prospects.set(id, record);
+    this.#changed();
+    return record;
+  }
+
+  // The category is the one detail ANY rep may change, also on somebody else's prospect (owner's choice, v1.21). Only the category
+  // changes here; the office takes only the category from a rep who did not add the prospect and keeps the rest as it is.
+  async setProspectCategory(id, category) {
+    const old = this.#prospects.get(id);
+    if (!old) throw new ValidationError('This prospect is not in the pool any more.');
+    const value = category || null;
+    check(value && !prospectRules.isCategory(value) ? 'Pick a category: A+, A, B, C or D.' : null);
+    if ((old.category ?? null) === value) return old;
+
+    const record = { ...old, category: value, synced: false, sync_error: null, updated_at: nowIso() };
     await this.#write(PREFIX.prospect + id, record);
     this.#prospects.set(id, record);
     this.#changed();

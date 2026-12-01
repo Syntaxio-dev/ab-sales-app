@@ -818,3 +818,6 @@ a.btn { text-decoration: none; }
 .todo-check[aria-checked='true'] { background: var(--btn-bg); border-color: var(--btn-bg); }
 .item.todo-done .title { text-decoration: line-through; color: var(--mute); }
 .task-text { margin: 0; white-space: pre-line; overflow-wrap: anywhere; line-height: 1.5; }
+
+/* v1.21 prospect row: the category and "Call due" side by side */
+.prospect-tags { display: flex; gap: 6px; align-items: center; }

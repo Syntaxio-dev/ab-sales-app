@@ -80,6 +80,7 @@ const wireOf = {
   script: (r) => ({ uuid: r.id, product_uuid: r.product_id, product_name: r.product_name, title: r.title, body: r.body, updated_at: r.updated_at }),
   prospect: (r) => ({
     uuid: r.id, name: r.name, territory: r.territory, address: r.address, source: r.source ?? null, notes: r.notes, updated_at: r.updated_at,
+    category: r.category ?? null, industry: r.industry ?? '', pitch: r.pitch ?? '', // v1.21 (an office before it ignores the keys)
     people: r.people.map((p) => ({ name: p.name, position: p.position, phone: p.phone, email: p.email, linkedin: p.linkedin })),
   }),
   prospectnote: (r) => ({ uuid: r.id, prospect_uuid: r.prospect_id, outcome: r.outcome, remark: r.remark, next_followup_at: r.next_followup_at, updated_at: r.updated_at, created_at: r.created_at }),
@@ -568,6 +569,8 @@ export class SyncEngine {
     if (kind === 'enquiry' && !('source' in incoming) && local?.source) cleaned = { ...cleaned, source: local.source };
     // the same for the follow-up layer: an office from before v1.15 sends none of these keys and must not wipe the rep's status, remark or last contact
     if (kind === 'enquiry' && !('lead_status' in incoming) && local) cleaned = { ...cleaned, lead_status: local.lead_status ?? null, lead_remark: local.lead_remark ?? '', last_followup_at: local.last_followup_at ?? null };
+    // an office from before v1.21 sends no category: it must not wipe the category, industry and pitch kept on the phone
+    if (kind === 'prospect' && !('category' in incoming) && local) cleaned = { ...cleaned, category: local.category ?? null, industry: local.industry ?? '', pitch: local.pitch ?? '' };
     await this.#store.putFromServer(kind, cleaned);
     return true;
   }

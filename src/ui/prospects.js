@@ -7,7 +7,7 @@ import { h, icon } from './dom.js';
 import { formatDayTime, fromLocalInput, initials, tenAmIn, toLocalInput } from './format.js';
 import { openClientForm } from './forms.js';
 import { businessInput, cityPicks, emailInput, personInput, phoneField, placeInput, restrict } from './inputs.js';
-import { chipGroup, confirmDialog, field, openPage, toast, validate } from './kit.js';
+import { chipGroup, confirmDialog, dialog, field, openPage, toast, validate } from './kit.js';
 import { empty, fill, head } from './parts.js';
 import { callButton, openContactForm, positionField } from './people.js';
 import { dateTimeInput } from './pickers.js';
@@ -21,6 +21,7 @@ import { dateTimeInput } from './pickers.js';
 let mode = 'clients'; // 'clients' | 'prospects': the switch under the title
 let scope = null;     // 'mine' | 'all'; null = "mine" once the rep has chosen territories, otherwise "all"
 let area = '';        // one territory the list is narrowed to
+let cat = '';         // one category the list is narrowed to: '' = any, 'none' = not rated, else 'A+' .. 'D' (v1.21)
 let query = '';
 
 export const prospectMode = () => mode === 'prospects';
@@ -29,8 +30,12 @@ export function resetProspectView() {
   mode = 'clients';
   scope = null;
   area = '';
+  cat = '';
   query = '';
 }
+
+const catOf = (p) => (pr.isCategory(p.category) ? p.category : 'none');
+const PAGE = 100; // prospect rows drawn at once
 
 // The switch under the Clients title. `onSwitch` draws the tab again.
 export function modeSwitch(onSwitch) {
@@ -70,6 +75,7 @@ export function renderProspects(container, app, ctx, redraw) {
 
   const list = h('div', { class: 'client-list' });
   const filters = h('div', { class: 'filters', role: 'group', 'aria-label': 'Territories' });
+  const catFilters = h('div', { class: 'filters', role: 'group', 'aria-label': 'Category' });
   const countOf = (name) => team.find((t) => pr.territoryKey(t.name) === pr.territoryKey(name))?.count ?? 0;
 
   const row = (p) => {
@@ -79,9 +85,12 @@ export function renderProspects(container, app, ctx, redraw) {
       h('span', { class: 'avatar' }, initials(p.name)),
       h('span', { class: 'grow' },
         h('span', { class: 'title' }, p.name),
+        p.industry ? h('span', { class: 'sub' }, p.industry) : null,
         h('span', { class: 'sub' }, [p.territory, p.people.length ? `${p.people.length} ${p.people.length === 1 ? 'person' : 'people'}` : 'No people yet', pr.lastCallLine(status, now)].join(' · ')),
         h('span', { class: 'sub added' }, `Added by ${store.addedBy(p)}`)),
-      due ? h('span', { class: 'end' }, h('span', { class: 'chip' }, 'Call due')) : null);
+      h('span', { class: 'end prospect-tags' },
+        pr.isCategory(p.category) ? h('span', { class: 'chip', 'aria-label': `Category ${p.category}` }, p.category) : null,
+        due ? h('span', { class: 'chip' }, 'Call due') : null));
   };
 
   const draw = () => {
@@ -96,21 +105,46 @@ export function renderProspects(container, app, ctx, redraw) {
       })));
 
     const needsAreas = effective === 'mine' && !areas.length;
-    const shown = needsAreas ? [] : all
+    const inScope = needsAreas ? [] : all
       .filter((p) => (effective === 'all' || pr.inAreas(p, areas))
         && (!area || pr.territoryKey(p.territory) === pr.territoryKey(area))
-        && pr.matches(p, query))
-      .sort((a, b) => rankOf(statuses.get(a.id), now) - rankOf(statuses.get(b.id), now) || a.name.localeCompare(b.name));
+        && pr.matches(p, query));
+
+    // the category chips count what the territory and the search left; a chip with nothing behind it is not shown (the chosen one stays)
+    const counts = new Map();
+    for (const p of inScope) counts.set(catOf(p), (counts.get(catOf(p)) ?? 0) + 1);
+    const catChoices = [...pr.CATEGORIES.map((c) => [c.value, c.label]), ['none', 'Not rated']].filter(([value]) => counts.get(value) || value === cat);
+    catFilters.replaceChildren(...(catChoices.length > 1 || cat ? [
+      chip(`Any category (${inScope.length})`, !cat, () => { cat = ''; draw(); }),
+      ...catChoices.map(([value, label]) => chip(`${label} (${counts.get(value) ?? 0})`, cat === value, () => { cat = cat === value ? '' : value; draw(); })),
+    ] : []));
+    catFilters.hidden = !catFilters.childElementCount;
+
+    // due follow-ups first ... closed last (as before); inside that, A+ before A ... before not rated
+    const shown = inScope
+      .filter((p) => !cat || catOf(p) === cat)
+      .sort((a, b) => rankOf(statuses.get(a.id), now) - rankOf(statuses.get(b.id), now) || pr.categoryRank(a.category) - pr.categoryRank(b.category) || a.name.localeCompare(b.name));
 
     if (needsAreas) {
       list.replaceChildren(empty('pin', 'Choose your territories', 'Pick the areas you work in, for example Bagru or Behror. Your list then shows the companies there.'),
         h('button', { class: 'btn primary block', onclick: () => openTerritories(app) }, 'Choose my territories'));
     } else if (!shown.length) {
       list.replaceChildren(all.length
-        ? empty('search', 'Nothing found', query || area ? 'Try another name, number or territory.' : 'No prospects in your territories yet. Add the first one.')
+        ? empty('search', 'Nothing found', query || area || cat ? 'Try another name, number, territory or category.' : 'No prospects in your territories yet. Add the first one.')
         : empty('users', 'No prospects yet', 'Add a company that does not work with us yet, with the people you can call there. Everybody on the team sees it, so nobody calls the same company twice.'));
     } else {
-      list.replaceChildren(h('div', { class: 'list' }, shown.map(row)));
+      // the office loads lists of a thousand companies or more: draw them in pages so an old phone stays quick
+      const rows = h('div', { class: 'list' }, shown.slice(0, PAGE).map(row));
+      let drawn = Math.min(PAGE, shown.length);
+      const more = h('button', { class: 'btn block', type: 'button' });
+      const label = () => { more.textContent = `Show ${Math.min(PAGE, shown.length - drawn)} more (${shown.length - drawn} left)`; more.hidden = drawn >= shown.length; };
+      more.addEventListener('click', () => {
+        rows.append(...shown.slice(drawn, drawn + PAGE).map(row));
+        drawn = Math.min(drawn + PAGE, shown.length);
+        label();
+      });
+      label();
+      list.replaceChildren(rows, more);
     }
   };
 
@@ -126,6 +160,7 @@ export function renderProspects(container, app, ctx, redraw) {
     h('div', { class: 'client-tools' },
       modeSwitch(redraw),
       filters,
+      catFilters,
       h('div', { class: 'section-head' }, h('button', { class: 'link', onclick: () => openTerritories(app) }, 'Choose my territories')),
       search),
     list);
@@ -176,6 +211,12 @@ export function openProspectPage(app, id) {
           h('div', { class: 'grow', style: { minWidth: '0' } }, h('h2', { style: { fontSize: '19px' } }, p.name), h('p', { class: 'muted' }, p.territory))),
         h('div', { style: { marginTop: '10px' } },
           h('div', { class: 'detail-line' }, h('span', { class: 'k' }, 'Status'), h('span', { class: 'v' }, h('span', { class: 'chip' }, due ? `${status.label} · call due` : status.label))),
+          // any rep may change the category (v1.21), also on a prospect somebody else added
+          h('div', { class: 'detail-line' }, h('span', { class: 'k' }, 'Category'),
+            h('span', { class: 'v' }, h('span', { class: 'chip' }, pr.categoryLabel(p.category)), ' ',
+              h('button', { class: 'link', type: 'button', onclick: () => changeCategory(app, p) }, 'Change'))),
+          line('What they are', p.industry),
+          line('What to offer', p.pitch),
           line('Address', p.address),
           line('Found through', pr.sourceLabel(p.source)),
           line('Added by', store.addedBy(p)),
@@ -183,7 +224,7 @@ export function openProspectPage(app, id) {
         h('div', { class: 'stack', style: { marginTop: '12px' } },
           h('button', { class: 'btn primary block', onclick: () => openCallNote(app, p) }, icon('phone', 18), 'Log a call'),
           pr.isOpenProspect(status) || status.outcome === 'not_interested' ? h('button', { class: 'btn block', onclick: () => convert(app, p) }, icon('userplus', 18), 'Make this a client') : null,
-          own ? h('button', { class: 'btn small-btn block', onclick: () => openProspectForm(app, p) }, icon('edit', 18), 'Edit details') : h('p', { class: 'muted small' }, 'Only the rep who added this prospect can change its details. You can log your own calls and add it as a client.'))),
+          own ? h('button', { class: 'btn small-btn block', onclick: () => openProspectForm(app, p) }, icon('edit', 18), 'Edit details') : h('p', { class: 'muted small' }, 'Only the rep who added this prospect can change its details. You can log your own calls, change the category and add it as a client.'))),
 
       h('div', null,
         h('p', { class: 'eyebrow', style: { marginBottom: '10px' } }, `People (${p.people.length})`),
@@ -199,6 +240,23 @@ export function openProspectPage(app, id) {
   const stop = store.subscribe(draw);
   draw();
   page = openPage({ title: store.prospectById(id)?.name ?? 'Prospect', body, onClose: stop });
+}
+
+// The category picker: A+ .. D or "not rated". Saved at once; the office takes it from any rep.
+async function changeCategory(app, p) {
+  const choice = chipGroup([...pr.CATEGORIES.map((c) => ({ value: c.value, label: `${c.label} · ${c.hint}` })), { value: null, label: 'Not rated' }], p.category ?? null);
+  const picked = await dialog({
+    title: `Category of ${p.name}`,
+    content: h('div', { class: 'stack' }, h('p', { class: 'muted small' }, 'A+ is the best prospect, D the least likely to buy. The whole team sees the category you choose.'), choice.el),
+    buttons: [{ label: 'Cancel', value: undefined }, { label: 'Save', primary: true, onclick: (event, finish) => finish({ value: choice.value }) }],
+  });
+  if (!picked) return;
+  try {
+    await app.store.setProspectCategory(p.id, picked.value);
+    toast('Category saved.');
+  } catch (error) {
+    toast(error instanceof ValidationError ? error.message : 'Could not save. Please try again.');
+  }
 }
 
 // A prospect becomes a client: the client form opens with what we know, then the people are added one by one, and the call log says so.
@@ -354,6 +412,10 @@ export function openProspectForm(app, existing = null, { territory = '' } = {}) 
   const address = field('Address or landmark (optional)', businessInput({ maxLength: pr.MAX_ADDRESS, placeholder: 'Plot, road, industrial area', value: existing?.address ?? '' }));
   const source = chipGroup([{ value: null, label: 'Not sure' }, ...pr.SOURCES], existing?.source ?? null);
   const sourceSlot = field('Where did you find it? (optional)', source.el);
+  const category = chipGroup([...pr.CATEGORIES.map((c) => ({ value: c.value, label: `${c.label} · ${c.hint}` })), { value: null, label: 'Not rated' }], existing?.category ?? null);
+  const categorySlot = field('Category (optional)', category.el, 'A+ is the best prospect, D the least likely to buy.');
+  const industry = field('What they are (optional)', businessInput({ maxLength: pr.MAX_INDUSTRY, placeholder: 'For example Pharma, Food / dairy, Plastics', value: existing?.industry ?? '' }));
+  const pitch = field('What to offer (optional)', h('textarea', { class: 'input', maxLength: pr.MAX_PITCH, rows: 2, placeholder: 'Products that fit them', value: existing?.pitch ?? '' }));
   const notes = field('Notes (optional)', h('textarea', { class: 'input', maxLength: rules.MAX_NOTE, rows: 3, value: existing?.notes ?? '' }));
 
   // the people: at least one card to start with
@@ -388,6 +450,8 @@ export function openProspectForm(app, existing = null, { territory = '' } = {}) 
       [place, pr.territoryProblem(place.input.value)],
       [address, rules.optional(address.input.value, { max: pr.MAX_ADDRESS, label: 'Address' })],
       [notes, rules.optional(notes.input.value, { max: rules.MAX_NOTE, label: 'Notes' })],
+      [industry, rules.optional(industry.input.value, { max: pr.MAX_INDUSTRY, label: 'What they are' })],
+      [pitch, rules.optional(pitch.input.value, { max: pr.MAX_PITCH, label: 'What to offer' })],
     ];
     for (const card of cards) {
       for (const f of [card.name, card.position, card.phone, card.email, card.linkedin]) f.setError?.(null);
@@ -411,6 +475,7 @@ export function openProspectForm(app, existing = null, { territory = '' } = {}) 
     try {
       const saved = await store.saveProspect({
         id: existing?.id, name: company.input.value, territory: place.input.value, address: address.input.value, source: source.value, notes: notes.input.value,
+        category: category.value, industry: industry.input.value, pitch: pitch.input.value,
         people: used.map((card) => card.value()),
       });
       toast('Prospect saved.');
@@ -425,7 +490,7 @@ export function openProspectForm(app, existing = null, { territory = '' } = {}) 
   const page = openPage({
     title: existing ? 'Edit prospect' : 'New prospect',
     body: h('div', { class: 'stack' },
-      company.el, place.el, address.el, sourceSlot.el,
+      company.el, place.el, address.el, categorySlot.el, industry.el, pitch.el, sourceSlot.el,
       h('p', { class: 'eyebrow' }, 'People you can call'), box, add,
       notes.el,
       existing ? h('p', { class: 'muted small' }, `Added by ${store.addedBy(existing)}.`) : null,

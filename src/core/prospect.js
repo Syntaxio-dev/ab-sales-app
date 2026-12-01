@@ -38,6 +38,30 @@ export const OUTCOMES = [
 export const isOutcome = (v) => OUTCOMES.some((o) => o.value === v);
 export const outcomeLabel = (v) => OUTCOMES.find((o) => o.value === v)?.label ?? 'Not called yet';
 
+// ---- category (v1.21) ------------------------------------------------------------------------------------------------------------
+// How good a prospect is for us, A+ best. ANY rep may change it, also on somebody else's prospect (the owner's choice, 1 Dec 2026):
+// the office then takes only the category from that rep and keeps every other detail with the rep who added the prospect.
+// The values travel to the office as they are: never rename them. null = not rated yet.
+export const CATEGORIES = [
+  { value: 'A+', label: 'A+', hint: 'Big unit with a lab' },
+  { value: 'A', label: 'A', hint: 'Has or needs a lab' },
+  { value: 'B', label: 'B', hint: 'QC lab likely' },
+  { value: 'C', label: 'C', hint: 'Check on the first call' },
+  { value: 'D', label: 'D', hint: 'Unlikely to buy' },
+];
+export const MAX_INDUSTRY = 100; // "what they are": Pharma, Food / dairy ...
+export const MAX_PITCH = 300; // what to offer them
+export const isCategory = (v) => CATEGORIES.some((c) => c.value === v);
+// A+ first ... D, then "not rated"
+export const categoryRank = (v) => {
+  const i = CATEGORIES.findIndex((c) => c.value === v);
+  return i < 0 ? CATEGORIES.length : i;
+};
+export const categoryLabel = (v) => {
+  const c = CATEGORIES.find((x) => x.value === v);
+  return c ? `${c.label} · ${c.hint}` : 'Not rated';
+};
+
 // ---- territory ---------------------------------------------------------------------------------------------------------------
 
 // "Bagru", "bagru " and "BAGRU" are one territory: compared without case, spaces and punctuation.
@@ -177,7 +201,7 @@ export function matches(prospect, query) {
   if (!q) return true;
 
   const digits = q.replace(/\D/g, '');
-  const text = [prospect.name, prospect.territory, prospect.address, prospect.notes, ...prospect.people.flatMap((p) => [p.name, p.position, p.email, p.phone])].join(' ').toLowerCase();
+  const text = [prospect.name, prospect.territory, prospect.address, prospect.notes, prospect.industry, prospect.pitch, ...prospect.people.flatMap((p) => [p.name, p.position, p.email, p.phone])].join(' ').toLowerCase();
   return text.includes(q) || (digits.length >= 3 && prospect.people.some((p) => (p.phone ?? '').replace(/\D/g, '').includes(digits)));
 }
 

@@ -64,6 +64,17 @@ export class FakeOffice {
     row.rev = ++this.rev;
   }
 
+  // the manager imports a prospect on the website (v1.21): added by the office, so no rep owns it (owner 0 = nobody's)
+  importProspect(input = {}) {
+    const uuid = input.uuid ?? crypto.randomUUID();
+    const now = new Date().toISOString();
+    this.rows.prospects.set(uuid, {
+      owner: 0, assignedTo: 0, deleted: false, rev: ++this.rev,
+      data: { uuid, name: 'Kaysons Pharma', territory: 'Jhotwara', address: '', source: 'directory', notes: '', category: 'A', industry: 'Pharma', pitch: 'Stability chamber', people: [], updated_at: now, ...input },
+    });
+    return uuid;
+  }
+
   // the manager gives a rep a task (with files): { title, description, send_to_email, due_at, priority, files: [{ name, mime, text }] }
   giveTask(code, input = {}) {
     const user = this.users.get(code.toUpperCase());
@@ -240,6 +251,8 @@ export class FakeOffice {
     if (kind === 'prospects') {
       if (String(r.name ?? '').trim().length < 2 || String(r.territory ?? '').trim().length < 2) return 'The company and the territory are required.';
       if (!Array.isArray(r.people ?? []) || (r.people ?? []).length > 10) return 'The people are not valid.';
+      if (!this.ignoresCategory && r.category !== undefined && r.category !== null && !['A+', 'A', 'B', 'C', 'D'].includes(r.category)) return 'The category is not valid.';
+      if (!this.ignoresCategory && (String(r.industry ?? '').length > 100 || String(r.pitch ?? '').length > 300)) return 'What they are / what to offer is too long.';
       const seen = new Set();
       for (const p of r.people ?? []) {
         if (String(p?.name ?? '').trim().length < 2) return 'A person needs a name.';
@@ -319,6 +332,14 @@ export class FakeOffice {
         const shared = SHARED.has(kind);
         if (row && !shared && row.owner !== userId) { results[kind].push({ uuid: r.uuid, index, status: 'rejected', code: 'UUID_TAKEN', message: 'This id cannot be used.' }); continue; }
         if (row?.deleted) { results[kind].push({ uuid: r.uuid, index, status: 'duplicate' }); continue; }
+        // v1.21: ANY rep may change the category of a prospect; from a rep who did not add it the office takes only the category
+        if (kind === 'prospects' && row && row.owner !== userId && 'category' in r && !this.ignoresCategory) {
+          if (Date.parse(row.data.updated_at) >= Date.parse(r.updated_at)) { results[kind].push({ uuid: r.uuid, index, status: 'duplicate' }); continue; }
+          row.data = { ...row.data, category: r.category ?? null, updated_at: r.updated_at };
+          row.rev = ++this.rev;
+          results[kind].push({ uuid: r.uuid, index, status: 'accepted' });
+          continue;
+        }
         // the pool is shared to read; only the rep who added a client or a person changes it
         if (row && shared && row.owner !== userId) { results[kind].push({ uuid: r.uuid, index, status: 'rejected', code: 'NOT_ALLOWED', message: 'Only the person who added it can change this.' }); continue; }
         if (row && LOGS.has(kind)) { results[kind].push({ uuid: r.uuid, index, status: 'duplicate' }); continue; }
@@ -342,6 +363,7 @@ export class FakeOffice {
         if (this.ignoresLocation && kind === 'clients') for (const f of ['lat', 'lng', 'location_accuracy_m', 'location_at']) delete data[f];
         if (this.ignoresLocation && kind === 'meetings') for (const f of ['checkin_at', 'checkin_lat', 'checkin_lng', 'checkin_accuracy_m', 'has_selfie']) delete data[f];
         if (kind === 'meetings' && this.ignoresPlanning) for (const f of MEETING_FIELDS) delete data[f];
+        if (kind === 'prospects' && this.ignoresCategory) for (const f of ['category', 'industry', 'pitch']) delete data[f]; // an office before v1.21
         if (kind === 'expenses') Object.assign(data, { status: old.status ?? 'pending', reviewed_at: old.reviewed_at ?? null, reject_reason: old.reject_reason ?? null });
         this.rows[kind].set(r.uuid, { owner: row?.owner ?? userId, assignedTo: row?.assignedTo ?? userId, data, rev: ++this.rev, deleted: false });
         results[kind].push({ uuid: r.uuid, index, status: 'accepted' });

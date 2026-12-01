@@ -6,7 +6,7 @@ import { RESULTS, STATUSES as MEETING_STATUSES, validStartTime } from '../core/m
 import * as rules from '../core/rules.js';
 import * as geo from '../core/geo.js';
 import { MAX_MEMO_BODY, MAX_MEMO_TITLE, MAX_TASK_NOTE, MAX_TODO, PRIORITIES, isTaskStatus } from '../core/mywork.js';
-import { MAX_PEOPLE, MAX_REMARK as MAX_PROSPECT_REMARK, cleanLinkedin, isOutcome, isSource as isProspectSource } from '../core/prospect.js';
+import { MAX_INDUSTRY, MAX_PEOPLE, MAX_PITCH, MAX_REMARK as MAX_PROSPECT_REMARK, cleanLinkedin, isCategory, isOutcome, isSource as isProspectSource } from '../core/prospect.js';
 
 // What the office sends back is NOT trusted blindly: every record is checked with the same rules as a record typed on the phone
 // before it is stored (wrong types, huge texts, impossible dates are dropped). The screens also only ever show text as text.
@@ -309,6 +309,9 @@ export function cleanProspect(r) {
     address: text(r.address, 200),
     source: isProspectSource(r.source) ? r.source : null,
     notes: text(r.notes, rules.MAX_NOTE),
+    category: isCategory(r.category) ? r.category : null, // v1.21; anything else = not rated
+    industry: text(r.industry, MAX_INDUSTRY),
+    pitch: text(r.pitch, MAX_PITCH),
     people,
     created_by_code: r.created_by_code ? text(r.created_by_code, 30) : '', // '' = added by the office (not a rep)
     created_by_name: r.created_by_name ? text(r.created_by_name, 100) : null,
