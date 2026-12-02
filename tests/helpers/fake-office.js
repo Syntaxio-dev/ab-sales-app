@@ -333,9 +333,16 @@ export class FakeOffice {
         if (row && !shared && row.owner !== userId) { results[kind].push({ uuid: r.uuid, index, status: 'rejected', code: 'UUID_TAKEN', message: 'This id cannot be used.' }); continue; }
         if (row?.deleted) { results[kind].push({ uuid: r.uuid, index, status: 'duplicate' }); continue; }
         // v1.21: ANY rep may change the category of a prospect; from a rep who did not add it the office takes only the category
-        if (kind === 'prospects' && row && row.owner !== userId && 'category' in r && !this.ignoresCategory) {
+        // v1.22: ANY rep adds people; from a rep who did not add the prospect the office also takes the people THAT REP added (their own code), and
+        // keeps everybody else's as they are, so nobody removes or changes a person another rep (or the office) put there
+        const hasCodes = (r.people ?? []).some((p) => 'added_by_code' in p);
+        if (kind === 'prospects' && row && row.owner !== userId && ('category' in r || hasCodes) && !this.ignoresCategory) {
           if (Date.parse(row.data.updated_at) >= Date.parse(r.updated_at)) { results[kind].push({ uuid: r.uuid, index, status: 'duplicate' }); continue; }
-          row.data = { ...row.data, category: r.category ?? null, updated_at: r.updated_at };
+          const me = this.userById(userId).code;
+          const isMine = (p) => String(p.added_by_code ?? '').toUpperCase() === me;
+          const people = hasCodes ? [...(row.data.people ?? []).filter((p) => !isMine(p)), ...r.people.filter(isMine)] : row.data.people;
+          if (people.length > 10) { results[kind].push({ uuid: r.uuid, index, status: 'rejected', code: 'INVALID', message: 'A prospect holds at most 10 people.' }); continue; }
+          row.data = { ...row.data, ...('category' in r ? { category: r.category ?? null } : {}), people, updated_at: r.updated_at };
           row.rev = ++this.rev;
           results[kind].push({ uuid: r.uuid, index, status: 'accepted' });
           continue;
@@ -407,6 +414,7 @@ export class FakeOffice {
       const added = this.userById(row.owner);
       Object.assign(out, { created_by_code: added?.code ?? null, created_by_name: added?.name ?? null });
     }
+    if (kind === 'prospects') out.people = (out.people ?? []).map((p) => ({ ...p, added_by_code: p.added_by_code ?? '', added_by_name: [...this.users.values()].find((u) => u.code === String(p.added_by_code ?? '').toUpperCase())?.name ?? '' }));
     if (kind === 'clients') {
       const works = this.userById(row.assignedTo);
       Object.assign(out, { assigned_to_code: works?.code ?? null, assigned_to_name: works?.name ?? null });

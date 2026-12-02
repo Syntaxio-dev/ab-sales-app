@@ -70,6 +70,11 @@ class SqlitePersist {
     const { values } = await this.#db.query('SELECT k FROM kv WHERE substr(k, 1, ?) = ?;', [prefix.length, prefix]);
     return (values ?? []).map((row) => row.k);
   }
+  // [slot, text] pairs in ONE bridge call: a call per record made unlocking slow once the office list of prospects arrived.
+  async entries(prefix = '') {
+    const { values } = await this.#db.query('SELECT k, v FROM kv WHERE substr(k, 1, ?) = ?;', [prefix.length, prefix]);
+    return (values ?? []).map((row) => [row.k, row.v]);
+  }
   async clear() {
     await this.#db.run('DELETE FROM kv;');
   }
@@ -115,15 +120,20 @@ export async function createNativePlatform() {
         return display === 'granted' ? 'granted' : 'denied';
       },
       async schedule(list) {
-        await LocalNotifications.createChannel({ id: REMINDER_CHANNEL, name: 'Follow-up reminders', description: 'A follow-up of a lead is due', importance: 4, visibility: 0, vibration: true });
+        await LocalNotifications.createChannel({ id: REMINDER_CHANNEL, name: 'Reminders', description: 'Follow-ups, meetings, the daily report and expense decisions', importance: 4, visibility: 0, vibration: true });
         await this.cancelAll();
         if (!list.length) return;
         await LocalNotifications.schedule({
           // isExactNotification: false is essential. The plugin's default (true) opens Android's "Alarms and reminders" settings screen
           // on every schedule() when the app has no exact-alarm right (we deliberately do not ask for it): the rep saw that screen each
           // time the app opened. Not exact = a quiet alarm that may come a few minutes late, and nothing is opened.
-          notifications: list.map((r) => ({ id: r.id, title: r.title, body: r.body, channelId: REMINDER_CHANNEL, isExactNotification: false, schedule: { at: new Date(r.at), allowWhileIdle: true } })),
+          notifications: list.map((r) => ({ id: r.id, title: r.title, body: r.body, extra: { tab: r.tab }, channelId: REMINDER_CHANNEL, isExactNotification: false, schedule: { at: new Date(r.at), allowWhileIdle: true } })),
         });
+      },
+      // shown right now (no `schedule`, so a later schedule() / cancelAll() cannot take it back)
+      async notifyNow(n) {
+        await LocalNotifications.createChannel({ id: REMINDER_CHANNEL, name: 'Reminders', description: 'Follow-ups, meetings, the daily report and expense decisions', importance: 4, visibility: 0, vibration: true });
+        await LocalNotifications.schedule({ notifications: [{ id: n.id, title: n.title, body: n.body, extra: { tab: n.tab }, channelId: REMINDER_CHANNEL }] });
       },
       async cancelAll() {
         const { notifications } = await LocalNotifications.getPending();
@@ -131,7 +141,7 @@ export async function createNativePlatform() {
       },
       // the rep tapped a reminder: the app opens (the PIN comes first) and the callback runs
       onTap(callback) {
-        void LocalNotifications.addListener('localNotificationActionPerformed', () => callback());
+        void LocalNotifications.addListener('localNotificationActionPerformed', (event) => callback(event?.notification?.extra?.tab));
       },
     },
 

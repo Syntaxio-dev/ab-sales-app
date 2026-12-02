@@ -81,7 +81,7 @@ const wireOf = {
   prospect: (r) => ({
     uuid: r.id, name: r.name, territory: r.territory, address: r.address, source: r.source ?? null, notes: r.notes, updated_at: r.updated_at,
     category: r.category ?? null, industry: r.industry ?? '', pitch: r.pitch ?? '', // v1.21 (an office before it ignores the keys)
-    people: r.people.map((p) => ({ name: p.name, position: p.position, phone: p.phone, email: p.email, linkedin: p.linkedin })),
+    people: r.people.map((p) => ({ name: p.name, position: p.position, phone: p.phone, email: p.email, linkedin: p.linkedin, added_by_code: p.added_by_code ?? '' })), // added_by_code: v1.22
   }),
   prospectnote: (r) => ({ uuid: r.id, prospect_uuid: r.prospect_id, outcome: r.outcome, remark: r.remark, next_followup_at: r.next_followup_at, updated_at: r.updated_at, created_at: r.created_at }),
   bug: (r) => ({ uuid: r.id, area: r.area, body: r.body, app_version: r.app_version, updated_at: r.updated_at }),

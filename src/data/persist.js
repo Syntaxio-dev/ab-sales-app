@@ -3,7 +3,7 @@
 //  - LocalStoragePersist the browser preview only (never real data)
 //  - SqlitePersist       the phone (src/platform/sqlite.js), durable and not lost when the WebView clears its cache
 //
-// interface: get(key) -> string|null, set(key, text), del(key), keys(prefix) -> string[], clear()
+// interface: get(key) -> string|null, set(key, text), del(key), keys(prefix) -> string[], entries(prefix) -> [key, text][], clear()
 
 export class MemoryPersist {
   constructor() {
@@ -20,6 +20,9 @@ export class MemoryPersist {
   }
   async keys(prefix = '') {
     return [...this.data.keys()].filter((k) => k.startsWith(prefix));
+  }
+  async entries(prefix = '') {
+    return [...this.data.entries()].filter(([k]) => k.startsWith(prefix));
   }
   async clear() {
     this.data.clear();
@@ -46,6 +49,9 @@ export class LocalStoragePersist {
       if (name.startsWith(this.prefix + prefix)) out.push(name.slice(this.prefix.length));
     }
     return out;
+  }
+  async entries(prefix = '') {
+    return Promise.all((await this.keys(prefix)).map(async (k) => [k, await this.get(k)]));
   }
   async clear() {
     for (const key of await this.keys('')) localStorage.removeItem(this.prefix + key);

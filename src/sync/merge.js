@@ -300,6 +300,8 @@ export function cleanProspect(r) {
     phone: normalizePhone(text(p?.phone, 30)) ?? '',
     email: text(p?.email, 150),
     linkedin: cleanLinkedin(p?.linkedin) || '',
+    added_by_code: p?.added_by_code ? text(p.added_by_code, 30).toUpperCase() : '', // '' = came with the prospect or from the office
+    added_by_name: p?.added_by_name ? text(p.added_by_name, 100) : '',
   })).filter((p) => p.name.length >= 2);
 
   return {

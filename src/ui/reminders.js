@@ -5,8 +5,8 @@ import { confirmDialog, toast } from './kit.js';
 
 export async function askRemindersOn(app) {
   const ok = await confirmDialog({
-    title: 'Remind you of follow-ups?',
-    text: 'Your phone shows a short notice at the time you set for a follow-up. The notice does not name the client. Android will ask for permission next.',
+    title: 'Turn on reminders?',
+    text: 'Your phone shows a short notice for a follow-up that is due, one hour before a planned meeting, at 5:30 pm to send today\'s report, and when the office approves or rejects an expense. Notices never name a client. Android will ask for permission next.',
     yes: 'Continue',
     danger: false,
   });
@@ -18,7 +18,7 @@ export async function askRemindersOn(app) {
 }
 
 export async function askRemindersOff(app) {
-  const ok = await confirmDialog({ title: 'Turn off reminders?', text: 'The phone stops reminding you. Your follow-ups stay in the Leads tab.', yes: 'Turn off', danger: false });
+  const ok = await confirmDialog({ title: 'Turn off reminders?', text: 'The phone stops reminding you (follow-ups, meetings, the daily report, expense decisions). Your data stays in the app.', yes: 'Turn off', danger: false });
   if (!ok) return null;
 
   await app.disableReminders();
@@ -33,6 +33,6 @@ export async function fillReminderPrompt(app, box) {
   box.replaceChildren(h('div', { class: 'card pad lead-prompt' },
     h('p', { class: 'muted small grow' }, state === 'denied'
       ? 'Notifications are blocked. Allow them in the phone settings (Apps, AB Sales, Notifications) to get reminders.'
-      : 'Get a notice on your phone when a follow-up is due, so no lead is missed.'),
+      : 'Get a notice for follow-ups, meetings (1 hour before), the daily report (5:30 pm) and expense decisions.'),
     state === 'unset' ? h('button', { class: 'btn primary small-btn', onclick: async () => { await askRemindersOn(app); await fillReminderPrompt(app, box); } }, icon('alarm', 16), 'Turn on') : null));
 }

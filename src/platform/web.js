@@ -61,6 +61,10 @@ export async function createWebPlatform() {
       async cancelAll() {
         if (globalThis.__AB_FAKE_NOTIFY__) globalThis.__AB_FAKE_NOTIFY__.scheduled = [];
       },
+      async notifyNow(n) {
+        const fake = globalThis.__AB_FAKE_NOTIFY__;
+        if (fake) fake.shown = [...(fake.shown ?? []), n];
+      },
       onTap() {},
     },
 

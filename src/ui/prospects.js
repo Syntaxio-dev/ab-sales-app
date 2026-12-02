@@ -186,12 +186,13 @@ export function openProspectPage(app, id) {
     const own = store.canEdit(p);
     const due = isDue(status);
 
-    const personRow = (person, i) => h('div', { class: 'item prospect-person', ...(own ? { role: 'button', tabindex: '0', onclick: () => openProspectPerson(app, id, i) } : {}) },
+    const personRow = (person, i) => h('div', { class: 'item prospect-person', ...(store.canChangePerson(p, person) ? { role: 'button', tabindex: '0', onclick: () => openProspectPerson(app, id, i) } : {}) },
       h('span', { class: 'avatar' }, initials(person.name)),
       h('span', { class: 'grow' },
         h('span', { class: 'title' }, person.name),
         person.position ? h('span', { class: 'sub' }, person.position) : null,
         person.phone ? h('span', { class: 'sub' }, person.phone) : null,
+        person.added_by_name || person.added_by_code ? h('span', { class: 'sub added' }, `Added by ${store.addedBy({ created_by_code: person.added_by_code, created_by_name: person.added_by_name })}`) : null,
         person.email ? h('a', { class: 'link sub', href: `mailto:${person.email}`, onclick: (event) => event.stopPropagation() }, person.email) : null,
         // only a clean linkedin.com address is ever stored (core/prospect.js), so this link cannot lead anywhere else
         person.linkedin ? h('a', { class: 'link sub', href: person.linkedin, target: '_blank', rel: 'noopener noreferrer', onclick: (event) => event.stopPropagation() }, 'LinkedIn profile') : null),
@@ -228,8 +229,9 @@ export function openProspectPage(app, id) {
 
       h('div', null,
         h('p', { class: 'eyebrow', style: { marginBottom: '10px' } }, `People (${p.people.length})`),
-        p.people.length ? h('div', { class: 'list' }, p.people.map(personRow)) : h('div', { class: 'card pad muted' }, own ? 'No one is saved here yet. Add the people you can call.' : 'No one is saved here yet.'),
-        own ? h('button', { class: 'btn block', style: { marginTop: '10px' }, onclick: () => openProspectPerson(app, id) }, icon('userplus', 18), 'Add contact person') : null),
+        p.people.length ? h('div', { class: 'list' }, p.people.map(personRow)) : h('div', { class: 'card pad muted' }, 'No one is saved here yet. Add the people you can call.'),
+        p.people.length < pr.MAX_PEOPLE ? h('button', { class: 'btn block', style: { marginTop: '10px' }, onclick: () => openProspectPerson(app, id) }, icon('userplus', 18), 'Add contact person') : null,
+        own ? null : h('p', { class: 'muted small', style: { marginTop: '8px' } }, 'You can add people here, and change or remove the ones you added.')),
 
       h('div', null,
         h('p', { class: 'eyebrow', style: { marginBottom: '10px' } }, `Calls (${notes.length})`),
@@ -392,7 +394,7 @@ function personCard(app, initial, onRemove) {
     el, name, position, phone, email, linkedin,
     setTitle: (text) => { title.textContent = text; },
     isEmpty: () => !name.input.value.trim() && !position.value && !phone.value && !email.input.value.trim() && !linkedin.input.value.trim(),
-    value: () => ({ name: name.input.value, position: position.value, phone: phone.value, email: email.input.value, linkedin: linkedin.input.value }),
+    value: () => ({ name: name.input.value, position: position.value, phone: phone.value, email: email.input.value, linkedin: linkedin.input.value, added_by_code: initial.added_by_code, added_by_name: initial.added_by_name }), // who added the person is kept
   };
 }
 
@@ -577,20 +579,19 @@ export function openTerritories(app) {
 // ---- add / edit one person of a prospect ---------------------------------------------------------------------------------------------
 
 // A company often has two or three people to call (the purchase head, the lab head ...): this page adds ONE person to a prospect that is
-// already saved, with "Save and add another" for the next one. Only the rep who added the prospect does this (the people are part of its
-// details). `index` = the person to change (null = a new one).
+// already saved, with "Save and add another" for the next one. Any rep may add a person; a person is changed or removed only by the rep who
+// added it or by the one who added the prospect (store.canChangePerson). `index` = the person to change (null = a new one).
 export function openProspectPerson(app, prospectId, index = null) {
   const store = app.store;
   const prospect = store.prospectById(prospectId);
-  if (!prospect || !store.canEdit(prospect)) return;
+  if (!prospect) return;
 
   const editing = index !== null && prospect.people[index] ? prospect.people[index] : null;
+  if (editing ? !store.canChangePerson(prospect, editing) : prospect.people.length >= pr.MAX_PEOPLE) return;
   const card = personCard(app, editing ?? {}, null);
   let page = null;
 
-  const saveList = (people) => store.saveProspect({
-    id: prospect.id, name: prospect.name, territory: prospect.territory, address: prospect.address, source: prospect.source, notes: prospect.notes, people,
-  });
+  const saveList = (people) => store.saveProspectPeople(prospect.id, people);
 
   async function submit(button, again) {
     const value = card.value();

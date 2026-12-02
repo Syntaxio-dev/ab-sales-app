@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 
 import { App } from '../src/app.js';
-import { MAX_REMINDERS, REMINDER_BODY, REMINDER_TITLE, planKey, planReminders, reminderId } from '../src/core/reminders.js';
+import { MAX_REMINDERS, REMINDER_BODY, REMINDER_TITLE, planKey, planMeetingReminders, planReminders, planReportReminders, reminderId } from '../src/core/reminders.js';
 import { MemoryPersist } from '../src/data/persist.js';
 import { MemorySecrets, Vault } from '../src/security/vault.js';
 
@@ -96,15 +96,15 @@ test('turning on asks Android once, then every lead reminder is scheduled and fo
   assert.equal(await app.enableReminders(), 'on');
   assert.equal(f.state.requests, 1);
   assert.equal(await app.reminderState(), 'on');
-  assert.equal(f.state.scheduled.length, 1);
+  assert.equal(f.state.scheduled.filter((r) => r.tab === 'enquiries').length, 1);
 
   await app.store.saveEnquiry({ client_name: 'Other Lab', status: 'qualification', items: [{ product: 'Hot Air Oven', quantity: 1 }], next_followup_at: new Date(Date.now() + 4 * day).toISOString() });
   await wait();
-  assert.equal(f.state.scheduled.length, 2, 'a new lead is reminded too');
+  assert.equal(f.state.scheduled.filter((r) => r.tab === 'enquiries').length, 2, 'a new lead is reminded too');
 
   await app.store.saveLeadFollowup({ id: a.id, lead_status: 'deal_done', remark: 'PO' });
   await wait();
-  assert.equal(f.state.scheduled.length, 1, 'a finished lead stops reminding');
+  assert.equal(f.state.scheduled.filter((r) => r.tab === 'enquiries').length, 1, 'a finished lead stops reminding');
 });
 
 test('a "no" from Android is remembered and nothing is scheduled; turning off cancels what is waiting', async () => {
@@ -118,7 +118,7 @@ test('a "no" from Android is remembered and nothing is scheduled; turning off ca
   const app2 = await unlockedApp(f.api, () => Date.now());
   await app2.store.saveEnquiry({ client_name: 'JK Cement', status: 'qualification', items: [{ product: 'Muffle Furnace', quantity: 1 }], next_followup_at: new Date(Date.now() + 86_400_000).toISOString() });
   await app2.enableReminders();
-  assert.equal(f.state.scheduled.length, 1);
+  assert.equal(f.state.scheduled.filter((r) => r.tab === 'enquiries').length, 1);
 
   await app2.disableReminders();
   assert.equal(await app2.reminderState(), 'off');
@@ -130,7 +130,7 @@ test('erasing the phone cancels the reminders, and a browser (no reminders) is s
   const app = await unlockedApp(f.api, () => Date.now());
   await app.store.saveEnquiry({ client_name: 'JK Cement', status: 'qualification', items: [{ product: 'Muffle Furnace', quantity: 1 }], next_followup_at: new Date(Date.now() + 86_400_000).toISOString() });
   await app.enableReminders();
-  assert.equal(f.state.scheduled.length, 1);
+  assert.equal(f.state.scheduled.filter((r) => r.tab === 'enquiries').length, 1);
 
   await app.eraseEverything();
   assert.deepEqual(f.state.scheduled, []);
@@ -139,4 +139,61 @@ test('erasing the phone cancels the reminders, and a browser (no reminders) is s
   const plain = await unlockedApp(undefined);
   assert.equal(await plain.reminderState(), 'unavailable');
   assert.equal(await plain.refreshReminders(), false);
+});
+
+// ---- meetings, the daily report, expense decisions (v1.22) ---------------------------------------------------------------
+
+test('a planned meeting is announced one hour before, with its time and no client name', () => {
+  const now = new Date(2026, 10, 5, 10, 0).getTime();
+  const m = (id, extra) => ({ id, client_name: 'Secret Pharma', status: 'planned', meeting_at: new Date(2026, 10, 5, 15, 30).toISOString(), ...extra });
+  const plan = planMeetingReminders([
+    m('a'),
+    m('soon', { meeting_at: new Date(2026, 10, 5, 10, 30).toISOString() }), // starts in 30 min: the hour before has passed
+    m('done', { status: 'done' }),
+    m('old', { status: undefined }),                                         // an old meeting counts as done
+  ], now);
+
+  assert.equal(plan.length, 1);
+  assert.equal(plan[0].at, new Date(2026, 10, 5, 14, 30).getTime());
+  assert.equal(plan[0].tab, 'meetings');
+  assert.match(plan[0].body, /^Meeting in 1 hour, at /);
+  assert.doesNotMatch(JSON.stringify(plan), /Secret|Pharma/);
+});
+
+test('the daily report is remembered at 5:30 pm for the next days, and not on a day it is already sent', () => {
+  const before = new Date(2026, 10, 5, 10, 0).getTime();
+  const plan = planReportReminders([{ report_date: '2026-11-06', submitted_at: '2026-11-06T09:00:00Z' }, { report_date: '2026-11-07', submitted_at: null }], before);
+
+  assert.equal(plan.length, 6, '7 days minus the one already sent');
+  for (const r of plan) {
+    const d = new Date(r.at);
+    assert.deepEqual([d.getHours(), d.getMinutes()], [17, 30]);
+    assert.equal(r.tab, 'home');
+  }
+  assert.equal(new Date(plan[0].at).getDate(), 5, 'today still counts before 5:30 pm');
+
+  const after = new Date(2026, 10, 5, 18, 0).getTime();
+  assert.equal(new Date(planReportReminders([], after)[0].at).getDate(), 6, 'after 5:30 pm the next one is tomorrow');
+});
+
+test('an expense the office approves or rejects is told at once, once, and only when reminders are on', async () => {
+  const f = fakeReminders({ permission: 'granted' });
+  const shown = [];
+  f.api.notifyNow = async (n) => shown.push(n);
+  const app = await unlockedApp(f.api, () => Date.now());
+  const today = new Date().toISOString().slice(0, 10);
+  const spend = (note) => app.store.saveExpense({ category: 'travel', amount_paise: 50_000, expense_date: today, note, work_area: 'local', bill_type: 'without_bill' });
+
+  const a = await spend('first');
+  await app.enableReminders();
+  await app.store.putFromServer?.('expense', { ...app.store.expenses.find((e) => e.id === a.id), status: 'approved', reviewed_at: new Date().toISOString() });
+  await wait(200);
+
+  assert.equal(shown.length, 1);
+  assert.equal(shown[0].body, 'Your expense was approved. Open the Expenses tab.');
+  assert.equal(shown[0].tab, 'expenses');
+
+  await spend('second'); // a new pending expense says nothing
+  await wait(200);
+  assert.equal(shown.length, 1);
 });

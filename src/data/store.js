@@ -77,7 +77,7 @@ const TWO_YEARS = 2 * 365 * 86_400_000; // the office refuses a follow-up furthe
 const MUTATORS = [
   'saveProfile', 'saveExpense', 'deleteExpense', 'saveClient', 'deleteClient', 'saveContact', 'deleteContact', 'saveMeeting', 'deleteMeeting', 'saveRoute', 'deleteRoute',
   'saveEnquiry', 'saveLeadFollowup', 'deleteEnquiry', 'saveReport', 'saveCalls', 'savePrefs', 'addPosition', 'setPositionsFromServer', 'clearPendingPositions',
-  'saveNote', 'saveTodo', 'setTodoDone', 'deleteTodo', 'saveMemo', 'deleteMemo', 'saveTaskUpdate', 'saveTaskFileFromServer', 'saveProspect', 'setProspectCategory', 'deleteProspect', 'saveProspectNote', 'saveBug', 'setGuideFromServer', 'saveScript', 'deleteScript', 'tickGuideQuestion', 'resetGuideTicks', 'setGuideLearned', 'setGuideClientType',
+  'saveNote', 'saveTodo', 'setTodoDone', 'deleteTodo', 'saveMemo', 'deleteMemo', 'saveTaskUpdate', 'saveTaskFileFromServer', 'saveProspect', 'saveProspectPeople', 'setProspectCategory', 'deleteProspect', 'saveProspectNote', 'saveBug', 'setGuideFromServer', 'saveScript', 'deleteScript', 'tickGuideQuestion', 'resetGuideTicks', 'setGuideLearned', 'setGuideClientType',
   'saveSyncState', 'clearTombstone', 'markSynced', 'markRefused', 'markBillSynced', 'markSelfieSynced', 'saveSelfieFromServer',
   'putFromServer', 'removeFromServer', 'pruneAbsent', 'saveBillFromServer', 'wipeEverything',
 ];
@@ -164,8 +164,9 @@ export class Store {
     const store = new Store(persist, key);
 
     for (const kind of KINDS) {
-      for (const slot of await persist.keys(PREFIX[kind])) {
-        const record = await store.#read(slot);
+      const rows = await persist.entries(PREFIX[kind]);
+      const records = await Promise.all(rows.map(([slot, text]) => store.#read(slot, text)));
+      for (const record of records) {
         if (record?.id) store.#map(kind).set(record.id, { ...DEFAULTS[kind], ...(kind === 'enquiry' ? enquiryRules.normalizeEnquiry(record) : record) });
       }
     }
@@ -191,8 +192,8 @@ export class Store {
     const positions = await store.#read(POSITIONS_KEY);
     if (positions && Array.isArray(positions.names)) store.#positions = { names: positions.names.filter((n) => typeof n === 'string'), pending: (positions.pending ?? []).filter((n) => typeof n === 'string') };
 
-    for (const slot of await persist.keys(PREFIX.tomb)) {
-      const tomb = await store.#read(slot);
+    for (const [slot, text] of await persist.entries(PREFIX.tomb)) {
+      const tomb = await store.#read(slot, text);
       if (tomb?.kind && tomb?.id) store.#tombs.set(`${tomb.kind}:${tomb.id}`, tomb);
     }
 
@@ -1027,7 +1028,7 @@ export class Store {
     const twin = [...this.#prospects.values()].find((p) => p.id !== id && prospectRules.territoryKey(p.name) === nameKey && prospectRules.territoryKey(p.territory) === prospectRules.territoryKey(territory));
     if (twin) throw new ValidationError(twin.name + ' is already saved in ' + twin.territory + '. Open it and add your call there.');
 
-    const clean = people.map(prospectRules.cleanPerson);
+    const clean = people.map(prospectRules.cleanPerson).map((p) => this.#withAdder(p));
     for (const person of clean) {
       const taken = person.phone ? this.prospectNumberOwner(person.phone, { exceptProspect: id }) : null;
       if (taken) throw new ValidationError('The number of ' + person.name + ' is already saved under ' + taken + '.');
@@ -1052,6 +1053,41 @@ export class Store {
       updated_at: nowIso(),
     };
 
+    await this.#write(PREFIX.prospect + id, record);
+    this.#prospects.set(id, record);
+    this.#changed();
+    return record;
+  }
+
+  // A person nobody has claimed yet (a new one) is the rep's own.
+  #withAdder(person) {
+    return person.added_by_code === null ? { ...person, added_by_code: this.#profile?.employee_code ?? '', added_by_name: this.#profile?.name ?? '' } : person;
+  }
+
+  // May this rep change or remove this person of a prospect? The rep who added the prospect, anybody for the people they added themselves.
+  // A person that came with the prospect or from the office ('') belongs to the prospect's adder and the manager.
+  canChangePerson(prospect, person) {
+    const code = String(person?.added_by_code ?? '').toUpperCase();
+    const me = String(this.#profile?.employee_code ?? '').toUpperCase();
+    return this.canEdit(prospect) || (code !== '' && code === me);
+  }
+
+  // The people of a prospect (owner's rule, v1.22): ANY rep adds people, also to somebody else's or the office's prospect; a rep changes or
+  // removes only the people they added, and the one who added the prospect any of them. `people` is the whole list as the screen has it:
+  // for a rep who may not change everything, only their own people are taken from it and the rest stays as it was. The office does the same.
+  async saveProspectPeople(id, people) {
+    const old = this.#prospects.get(id);
+    if (!old) throw new ValidationError('This prospect is not in the pool any more.');
+
+    const clean = people.map(prospectRules.cleanPerson).map((p) => this.#withAdder(p));
+    const next = this.canEdit(old) ? clean : [...old.people.filter((p) => !this.canChangePerson(old, p)), ...clean.filter((p) => this.canChangePerson(old, p))];
+    check(prospectRules.peopleProblem(next));
+    for (const person of next) {
+      const taken = person.phone ? this.prospectNumberOwner(person.phone, { exceptProspect: id }) : null;
+      if (taken) throw new ValidationError('The number of ' + person.name + ' is already saved under ' + taken + '.');
+    }
+
+    const record = { ...old, people: next, synced: false, sync_error: null, updated_at: nowIso() };
     await this.#write(PREFIX.prospect + id, record);
     this.#prospects.set(id, record);
     this.#changed();
@@ -1818,8 +1854,8 @@ export class Store {
     await this.#persist.set(slot, toBase64(await seal(this.#key, bytes, slot)));
   }
 
-  async #read(slot) {
-    const bytes = await this.#readBytes(slot);
+  async #read(slot, text) {
+    const bytes = await this.#readBytes(slot, text);
     if (!bytes) return null;
 
     try {
@@ -1829,9 +1865,9 @@ export class Store {
     }
   }
 
-  async #readBytes(slot) {
+  async #readBytes(slot, given) {
     this.#assertOpen();
-    const text = await this.#persist.get(slot);
+    const text = given ?? (await this.#persist.get(slot)); // `given`: the text open() already fetched in bulk
     if (text === null) return null;
 
     try {

@@ -521,6 +521,7 @@ html, body { overscroll-behavior-x: none; }
 .guide-search:focus-within { border-color: var(--link); color: var(--ink); }
 .guide-search svg { flex: none; }
 .guide-search .input { flex: 1; min-width: 0; min-height: 54px; padding: 0; border: 0; background: transparent; box-shadow: none; }
+.guide-search .input:focus, .guide-search .input:focus-visible { outline: 0; box-shadow: none; } /* the frame around the box already changes colour */
 
 .type-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
 .type-tile { min-height: 94px; padding: 14px 12px; display: grid; align-content: space-between; justify-items: start; gap: 12px; text-align: left; border: 1px solid var(--glass-edge); border-radius: 16px; background-color: var(--glass); color: var(--ink); box-shadow: var(--glass-shine); font: 700 12.5px/1.25 var(--font-ui); }

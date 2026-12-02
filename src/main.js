@@ -84,7 +84,7 @@ async function boot() {
   const app = new App({ vault: new Vault(platform.secrets), persist: platform.persist, platform, syncFactory: link?.syncFactory ?? null, officeLogin: link?.login ?? null, officeLogout: link?.logout ?? null });
 
   let tab = 'home';
-  let openLeadsFirst = false;   // a reminder was tapped while locked: open the Leads tab after the PIN
+  let openTabFirst = null;      // a reminder was tapped while locked: open its tab after the PIN
   let goTabNow = null;          // changes the tab of the open shell (null while locked)
   let leaveScreen = () => {};
   let unsubscribeStore = () => {};
@@ -119,8 +119,8 @@ async function boot() {
     if (phase === 'setup') renderSignIn(screen, app);
     else if (phase === 'locked') leaveScreen = renderLock(screen, app) ?? (() => {});
     else if (phase === 'unlocked') {
-      tab = openLeadsFirst ? 'enquiries' : 'home'; // the rep tapped a follow-up reminder while the app was locked
-      openLeadsFirst = false;
+      tab = openTabFirst ?? 'home'; // the rep tapped a reminder while the app was locked
+      openTabFirst = null;
       renderShell(screen);
     }
   }
@@ -224,9 +224,10 @@ async function boot() {
   // ---- lock when the app was away for a while, and the phone's back button --------------
 
   // the rep tapped a follow-up reminder: the Leads tab (after the PIN, when the app was locked)
-  platform.reminders?.onTap?.(() => {
-    if (app.phase === 'unlocked' && goTabNow) goTabNow('enquiries');
-    else openLeadsFirst = true;
+  platform.reminders?.onTap?.((target) => {
+    const name = ['home', 'enquiries', 'meetings', 'expenses'].includes(target) ? target : 'enquiries';
+    if (app.phase === 'unlocked' && goTabNow) goTabNow(name);
+    else openTabFirst = name;
   });
   platform.onAppState((active) => (active ? app.backInForeground() : app.goneToBackground()));
   window.addEventListener('online', () => app.sync?.schedule(1500)); // the network is back: send what is waiting

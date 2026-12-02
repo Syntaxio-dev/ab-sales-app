@@ -154,8 +154,8 @@ export function openSettings(app) {
 
     const draw = async () => {
       const state = await app.reminderState();
-      const text = state === 'on' ? 'On: your phone reminds you when a follow-up is due.' : state === 'denied' ? 'Android did not allow notifications. Tap to try again.' : 'Off: no notice when a follow-up is due.';
-      card.replaceChildren(row('alarm', 'Follow-up reminders', text, async () => {
+      const text = state === 'on' ? 'On: follow-ups, meetings (1 hour before), daily report (5:30 pm), expense decisions.' : state === 'denied' ? 'Android did not allow notifications. Tap to try again.' : 'Off: no reminder notices.';
+      card.replaceChildren(row('alarm', 'Reminders', text, async () => {
         if (state === 'on') await askRemindersOff(app);
         else await askRemindersOn(app);
         draw();
@@ -197,7 +197,7 @@ export function openSettings(app) {
 
       group('Privacy', h('div', { class: 'card pad muted small' },
         'This app saves your expenses, bill photos, clients and meetings on this phone only, encrypted and locked with your PIN. ',
-        'It does not read your messages or contacts. Your location is read only at the moment you tap a button to check in at a client, and never in the background. Your call history is read only if you turn on call matching, and then only calls with numbers saved in your clients are kept. If you turn on follow-up reminders, the phone itself shows a short notice at the time you set; the notice never names a client. Only after you connect to the office, it sends your expenses, bill photos, clients, prospects, meetings and bug reports to the office over a secure connection, and nothing else. A bug report holds only what you type, the place you pick and the app version. ',
+        'It does not read your messages or contacts. Your location is read only at the moment you tap a button to check in at a client, and never in the background. Your call history is read only if you turn on call matching, and then only calls with numbers saved in your clients are kept. If you turn on reminders, the phone itself shows short notices (a follow-up due, a meeting in one hour, the 5:30 pm daily report, an expense decision); a notice never names a client. Only after you connect to the office, it sends your expenses, bill photos, clients, prospects, meetings and bug reports to the office over a secure connection, and nothing else. A bug report holds only what you type, the place you pick and the app version. ',
         'The app locks itself after a minute in the background, and hides its screen in the recent-apps list.')),
 
       group('Danger zone', h('div', { class: 'card' }, row('trash', 'Erase all data', 'Deletes everything on this phone and starts again.', erase, { danger: true }))),

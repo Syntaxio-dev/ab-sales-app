@@ -1,5 +1,5 @@
 import { LOOKBACK_DAYS, MAX_ROWS, matchCalls } from './calls/matcher.js';
-import { planKey, planReminders } from './core/reminders.js';
+import { planAll, planKey, reminderId } from './core/reminders.js';
 import * as rules from './core/rules.js';
 import { Store, ValidationError } from './data/store.js';
 
@@ -311,7 +311,7 @@ export class App {
     if (!r?.available || !store || store.prefs.reminders !== true) return false;
     if ((await r.permission().catch(() => 'denied')) !== 'granted') return false;
 
-    const plan = planReminders(store.enquiries, this.clock());
+    const plan = planAll(store, this.clock());
     const key = planKey(plan);
     if (key === this.#lastPlan) return true;
 
@@ -331,7 +331,28 @@ export class App {
       clearTimeout(timer);
       timer = setTimeout(() => void this.refreshReminders().catch(() => {}), 600);
     };
-    const off = store.subscribe(soon);
+    // An expense the office just approved or rejected is told at once. It is noticed when the sync brings the decision down (the phone
+    // gets no push from the office: that would need Firebase), so it shows when the app is open or syncing, not while it is closed.
+    const status = new Map(store.expenses.map((e) => [e.id, e.status]));
+    const reviewed = () => {
+      const fresh = { approved: 0, rejected: 0 };
+      for (const e of store.expenses) {
+        if (status.get(e.id) === 'pending' && e.status in fresh) fresh[e.status] += 1;
+        status.set(e.id, e.status);
+      }
+      const r = this.platform.reminders;
+      if (!r?.notifyNow || store.prefs.reminders !== true) return;
+
+      for (const [what, n] of Object.entries(fresh)) {
+        if (!n) continue;
+        const body = n === 1 ? `Your expense was ${what}.` : `${n} of your expenses were ${what}.`;
+        void r.notifyNow({ id: reminderId(`expense:${what}:${this.clock()}`), title: 'AB Sales', body: `${body} Open the Expenses tab.`, tab: 'expenses' }).catch(() => {});
+      }
+    };
+    const off = store.subscribe(() => {
+      soon();
+      reviewed();
+    });
     this.#stopReminders = () => {
       clearTimeout(timer);
       off();

@@ -143,6 +143,9 @@ export function cleanPerson(p) {
     phone: normalizePhone(String(p?.phone ?? '')) ?? '',
     email: String(p?.email ?? '').trim().toLowerCase(),
     linkedin: cleanLinkedin(p?.linkedin) ?? '',
+    // who put this person here (v1.22): null = not said yet (the store gives the rep's own code), '' = came with the prospect or the office
+    added_by_code: p?.added_by_code === undefined || p?.added_by_code === null ? null : String(p.added_by_code).trim().toUpperCase().slice(0, 30),
+    added_by_name: String(p?.added_by_name ?? '').replace(/\s+/g, ' ').trim().slice(0, 100),
   };
 }
 
